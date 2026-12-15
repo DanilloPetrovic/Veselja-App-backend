@@ -24,6 +24,9 @@ interface ProcessedImage {
   mimetype: string;
 }
 
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+
 const processGalleryImage = async (buffer: Buffer): Promise<ProcessedImage> => {
   const fullBuffer = await sharp(buffer)
     .rotate()
@@ -48,12 +51,26 @@ export const uploadEventMedia = async (input: UploadMediaInput) => {
   try {
     const { eventId, guestSessionId, file } = input;
 
+    const isVideo = file.mimetype.startsWith("video/");
+    const isImage = file.mimetype.startsWith("image/");
+
+    if (!isVideo && !isImage) {
+      throw createHttpError(400, "Podržani su samo slike i video zapisi.");
+    }
+
+    if (isVideo && file.size > MAX_VIDEO_BYTES) {
+      throw createHttpError(400, "Video ne sme biti veći od 100 MB.");
+    }
+
+    if (isImage && file.size > MAX_IMAGE_BYTES) {
+      throw createHttpError(400, "Slika ne sme biti veća od 20 MB.");
+    }
+
     let finalBuffer = file.buffer;
     let finalMimeType = file.mimetype;
-    let finalExtension = file.originalname.split(".").pop();
+    let finalExtension =
+      file.originalname.split(".").pop() || (isVideo ? "mp4" : "jpg");
     let thumbnailUrl: string | null = null;
-
-    const isImage = file.mimetype.startsWith("image/");
 
     if (isImage) {
       const processed = await processGalleryImage(file.buffer);
@@ -76,7 +93,7 @@ export const uploadEventMedia = async (input: UploadMediaInput) => {
       finalMimeType,
     );
 
-    const fileType = file.mimetype.startsWith("video/") ? "VIDEO" : "IMAGE";
+    const fileType = isVideo ? "VIDEO" : "IMAGE";
 
     const media = await prisma.media.create({
       data: {
@@ -93,6 +110,7 @@ export const uploadEventMedia = async (input: UploadMediaInput) => {
 
     return media;
   } catch (error: any) {
+    if (error.status) throw error;
     throw createHttpError(500, `Greška pri uploadu medija: ${error.message}`);
   }
 };
